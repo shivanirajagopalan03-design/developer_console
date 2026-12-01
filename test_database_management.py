@@ -74,7 +74,8 @@ class DatabaseConfigurationServiceTests(unittest.TestCase):
         ):
             saved = self.service.save_profile("mysql", form)
             probe.assert_called_once()
-            store.return_value.import_documents.assert_called_once_with([])
+            # Saving a connection profile no longer performs implicit migration.
+            store.return_value.import_documents.assert_not_called()
             self.service.test_mysql_connection(
                 {
                     "host": "db.example.test",
@@ -355,6 +356,7 @@ class DatabaseConfigurationServiceTests(unittest.TestCase):
         ):
             async def save_profiles():
                 await state.save_mysql_configuration()
+                await state.confirm_mysql_configuration()
                 await state.save_api_configuration()
 
             asyncio.run(save_profiles())

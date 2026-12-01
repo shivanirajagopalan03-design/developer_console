@@ -1,23 +1,15 @@
 import hmac
 import asyncio
-import os
-import sys
 from pathlib import Path
 
 import reflex as rx
 from dotenv import dotenv_values
+from developer_console.backend_bootstrap import configure_backend
 
 CONSOLE_PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = CONSOLE_PROJECT_ROOT
 
-_configured_main_root = os.getenv("APP_PROJECT_ROOT", "").strip()
-MAIN_PROJECT_ROOT = (
-    Path(_configured_main_root).expanduser().resolve()
-    if _configured_main_root
-    else CONSOLE_PROJECT_ROOT.parent / "ai_hybrid_evaluator_new"
-)
-if MAIN_PROJECT_ROOT.is_dir() and str(MAIN_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(MAIN_PROJECT_ROOT))
+MAIN_PROJECT_ROOT = configure_backend()
 
 from backend.services.group_admin_service import GroupAdminService
 from backend.services.database_configuration_service import (
@@ -66,6 +58,9 @@ class State(rx.State):
     mysql_ssl_mode: str = "PREFERRED"
     show_mysql_password: bool = False
     mysql_credentials_configured: bool = False
+    show_mysql_confirmation: bool = False
+    _pending_mysql_form: dict = {}
+    _mysql_save_in_progress: bool = False
 
     api_service_name: str = ""
     api_base_url: str = ""
@@ -150,6 +145,7 @@ class State(rx.State):
     def navigate(self, section: str):
         if not self._is_developer_authenticated():
             return
+        self.cancel_mysql_confirmation()
         self.active_section = section
         if section == "admins":
             self.load_admin_accounts()
@@ -169,6 +165,7 @@ class State(rx.State):
             self.database_error = str(exc)
 
     def _clear_database_secrets(self):
+        self.cancel_mysql_confirmation()
         self.mysql_username = ""
         self.mysql_password = ""
         self.show_mysql_password = False
@@ -188,6 +185,7 @@ class State(rx.State):
     def open_database_form(self, profile_type: str):
         if not self._require_database_access():
             return
+        self.cancel_mysql_confirmation()
         if profile_type not in DatabaseConfigurationService.PROFILE_TYPES:
             self.database_error = "Unknown database configuration."
             return
@@ -441,28 +439,64 @@ class State(rx.State):
         self.database_message = "Connection verified. No storage settings were changed."
 
     async def save_mysql_configuration(self):
+        """Request confirmation without saving or testing a connection."""
+        self.cancel_mysql_confirmation()
         if not self._require_database_access():
             return
         self.database_error = ""
         self.database_message = ""
+        self._pending_mysql_form = self._mysql_form()
+        self.show_mysql_confirmation = True
+
+    def cancel_mysql_confirmation(self):
+        self.show_mysql_confirmation = False
+        self._pending_mysql_form = {}
+
+    def set_show_mysql_confirmation(self, open: bool):
+        # Dismissal cannot manufacture consent by toggling the public open flag.
+        if not open:
+            self.cancel_mysql_confirmation()
+
+    async def confirm_mysql_configuration(self):
+        if not self._require_database_access():
+            self.cancel_mysql_confirmation()
+            return
+        if self._mysql_save_in_progress:
+            return
+        form = self._mysql_form()
+        if not self.show_mysql_confirmation or not self._pending_mysql_form:
+            self.database_error = "Review the MySQL configuration and confirm before saving."
+            return
+        if form != self._pending_mysql_form:
+            self.cancel_mysql_confirmation()
+            self.database_error = "Connection details changed. Review and confirm them again."
+            return
+        # Consume consent before awaiting I/O so a repeated event cannot reuse it.
+        self.cancel_mysql_confirmation()
+        form['confirm_replace_local_configuration'] = True
+        self.database_error = ""
+        self.database_message = ""
+        self._mysql_save_in_progress = True
         try:
             await asyncio.to_thread(
                 DatabaseConfigurationService().save_profile,
                 "mysql",
-                self._mysql_form(),
+                form,
             )
         except (OSError, ValueError) as exc:
             self.database_test_status = "MySQL connection failed"
             self.database_error = str(exc)
             return
+        finally:
+            self._mysql_save_in_progress = False
         self.mysql_username = ""
         self.mysql_password = ""
         self.mysql_credentials_configured = True
         self._refresh_active_storage_status()
         self.database_test_status = "MySQL verified and active"
         self.database_message = (
-            "The application is now using MySQL. Existing JSON records were imported "
-            "without overwriting any different data."
+            "MySQL connection verified and local configuration saved successfully. "
+            "No application records were imported or migrated."
         )
 
     def set_api_service_name(self, value: str):
@@ -610,6 +644,7 @@ class State(rx.State):
         )
 
     def _reset_database_test(self):
+        self.cancel_mysql_confirmation()
         self.database_error = ""
         self.database_message = ""
         self.database_test_status = "Not tested yet"
@@ -1667,8 +1702,39 @@ def folder_configuration_page() -> rx.Component:
     )
 
 
+def mysql_configuration_confirmation_dialog() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.vstack(
+                rx.dialog.title("Save MySQL Configuration", size="5", color="#17233c"),
+                rx.dialog.description(
+                    "This operation replaces the local database configuration. "
+                    "No existing application records will be imported, migrated or deleted.",
+                    color="#64748b",
+                    font_size="14px",
+                ),
+                rx.hstack(
+                    rx.button("Cancel", on_click=State.cancel_mysql_confirmation,
+                              variant="outline", color="#24427f"),
+                    rx.button("Confirm and Save", on_click=State.confirm_mysql_configuration,
+                              background="#24427f", color="white"),
+                    justify="end",
+                    width="100%",
+                ),
+                spacing="3",
+                width="100%",
+                align="start",
+            ),
+            max_width="480px",
+        ),
+        open=State.show_mysql_confirmation,
+        on_open_change=State.set_show_mysql_confirmation,
+    )
+
+
 def mysql_configuration_page() -> rx.Component:
     return rx.vstack(
+        mysql_configuration_confirmation_dialog(),
         rx.heading("DB Management", size="7", color="#17233c"),
         rx.button(
             "‹  Back to DB Management",

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import reflex as rx
 
-from ai_hybrid_evaluator.services.mock_api import change_admin_password, mock_login
+from backend.services.mock_api import change_admin_password, mock_login
 from ai_hybrid_evaluator.pages.admin.settings import SettingsState, access_control_card
 from ai_hybrid_evaluator.state.auth_state import AuthState
 from backend.services.group_admin_service import GroupAdminService
@@ -124,11 +124,11 @@ class DeveloperConsoleAdminManagementTests(unittest.TestCase):
 
             with (
                 patch(
-                    "ai_hybrid_evaluator.services.mock_api.GroupAdminService",
+                    "backend.services.mock_api.GroupAdminService",
                     return_value=self.service,
                 ),
                 patch(
-                    "ai_hybrid_evaluator.services.mock_api.MasterAdminService",
+                    "backend.services.mock_api.MasterAdminService",
                     return_value=self.master_service,
                 ),
             ):
@@ -230,11 +230,11 @@ class DeveloperConsoleAdminManagementTests(unittest.TestCase):
 
         with (
             patch(
-                "ai_hybrid_evaluator.services.mock_api.MasterAdminService",
+                "backend.services.mock_api.MasterAdminService",
                 return_value=self.master_service,
             ),
             patch(
-                "ai_hybrid_evaluator.services.mock_api.GroupAdminService",
+                "backend.services.mock_api.GroupAdminService",
                 return_value=self.service,
             ),
         ):
@@ -269,7 +269,7 @@ class DeveloperConsoleAdminManagementTests(unittest.TestCase):
             self.master_service.authenticate("Master User", "initial-master-pass")
         )
         with patch(
-            "ai_hybrid_evaluator.services.mock_api.MasterAdminService",
+            "backend.services.mock_api.MasterAdminService",
             return_value=self.master_service,
         ):
             login_result = mock_login("Master User", "initial-master-pass")
@@ -292,7 +292,7 @@ class DeveloperConsoleAdminManagementTests(unittest.TestCase):
         self.assertIsNotNone(
             self.master_service.authenticate("Primary Admin", "new-master-pass")
         )
-        with patch("ai_hybrid_evaluator.services.mock_api.MasterAdminService", return_value=self.master_service):
+        with patch("backend.services.mock_api.MasterAdminService", return_value=self.master_service):
             self.assertTrue(mock_login("Primary Admin", "new-master-pass")["success"])
             self.assertFalse(mock_login("Master User", "initial-master-pass")["success"])
 
@@ -369,7 +369,7 @@ class DeveloperConsoleAdminManagementTests(unittest.TestCase):
 
     def test_main_application_cannot_change_master_password(self):
         self.master_service.create("Master", "old-secret")
-        with patch("ai_hybrid_evaluator.services.mock_api.MasterAdminService", return_value=self.master_service):
+        with patch("backend.services.mock_api.MasterAdminService", return_value=self.master_service):
             response = change_admin_password("Master", "old-secret", "new-secret", "new-secret")
         self.assertFalse(response["success"])
         self.assertIsNotNone(self.master_service.authenticate("Master", "old-secret"))
